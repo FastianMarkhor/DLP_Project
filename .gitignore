@@ -1,0 +1,7 @@
+blacklist_data/*.key
+blacklist_data/*.json
+__pycache__/
+*.pyc
+.venv/
+venv/
+.idea/

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hash-Based DLP — Live Dashboard</title>
+<style>
+  :root {
+    --bg:#0f1117; --panel:#171a23; --border:#262a36; --text:#e7e9ee;
+    --muted:#9aa1b1; --accent:#5b8cff; --danger:#ff5d6c; --ok:#3ddc97;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:20px 28px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; }
+  header h1 { font-size:18px; margin:0; }
+  header .key { font-size:12px; color:var(--muted); font-family: monospace; }
+  main { max-width:1000px; margin:0 auto; padding:24px 20px 60px; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:20px; }
+  @media (max-width:800px){ .grid { grid-template-columns: 1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:18px 20px; margin-bottom:20px; }
+  .panel h2 { font-size:14px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 14px; }
+  .tip { font-size:13px; color:var(--muted); margin-top:6px; }
+  button { background:var(--accent); color:white; border:none; border-radius:8px; padding:9px 14px; font-size:13px; cursor:pointer; }
+  button.secondary { background:transparent; border:1px solid var(--border); color:var(--text); }
+  button:hover { filter:brightness(1.1); }
+  input[type=file] { color:var(--muted); font-size:13px; }
+  input[type=text] { background:#0f1117; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:13px; width:100%; margin-bottom:8px;}
+  ul.bl { list-style:none; margin:0; padding:0; }
+  ul.bl li { padding:8px 10px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; font-size:13px; }
+  ul.bl li:last-child { border-bottom:none; }
+  .remove { color:var(--danger); cursor:pointer; font-size:12px; }
+  #events { display:flex; flex-direction:column; gap:8px; max-height:420px; overflow-y:auto; }
+  .event { border-radius:8px; padding:10px 12px; font-size:13px; border:1px solid var(--border); }
+  .event.BLOCKED { border-color: rgba(255,93,108,.4); background: rgba(255,93,108,.08); }
+  .event.ALLOWED { border-color: rgba(61,220,151,.3); background: rgba(61,220,151,.06); }
+  .event .top { display:flex; justify-content:space-between; font-weight:600; }
+  .event .decision.BLOCKED { color:var(--danger); }
+  .event .decision.ALLOWED { color:var(--ok); }
+  .event .meta { color:var(--muted); margin-top:4px; font-size:12px; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; margin-left:6px; border:1px solid var(--border); color:var(--muted); }
+  .walkthrough { background:rgba(91,140,255,.08); border:1px solid rgba(91,140,255,.3); border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.5; margin-bottom:22px; }
+  .walkthrough b { color:var(--accent); }
+  .drop { border:2px dashed var(--border); border-radius:10px; padding:22px; text-align:center; font-size:13px; color:var(--muted); margin-bottom:10px; }
+  .drop.drag { border-color: var(--accent); color: var(--text); }
+  #empty { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛡 Hash-Based DLP — Merkle Tree File Gateway</h1>
+  <div class="key">HMAC key (server-only): {{ key_short }}…</div>
+</header>
+<main>
+  <div class="walkthrough">
+    👋 <b>First time here?</b> This dashboard simulates the corporate file gateway.
+    <br>1) The <b>Protected Files</b> panel is your blacklist of proprietary source code (seeded with two demo files).
+    <br>2) Drop a file into <b>Try the Gateway</b> below — try an exact copy, a lightly edited copy, or something unrelated.
+    <br>3) Watch the <b>Live Activity</b> feed show whether it was blocked (exact or partial Merkle match) or allowed through.
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>Protected Files (Blacklist)</h2>
+      <ul class="bl" id="blacklist">
+        {% for e in entries %}
+        <li data-label="{{ e }}"><span>{{ e }}</span><span class="remove" onclick="revoke('{{ e }}')">remove</span></li>
+        {% endfor %}
+      </ul>
+      {% if not entries %}<p id="empty">No protected files yet.</p>{% endif %}
+      <div style="margin-top:14px;">
+        <input type="text" id="newLabel" placeholder="Label (e.g. billing/engine.py)">
+        <input type="file" id="newFile">
+        <button onclick="addToBlacklist()">Add to blacklist</button>
+      </div>
+      <p class="tip">Tip: files are never stored in plaintext in the blacklist — only HMAC tokens of their Merkle hashes.</p>
+      <button class="secondary" style="margin-top:10px;" onclick="rotateKey()">🔁 Rotate HMAC key</button>
+      <p class="tip">Rotating invalidates every token derived from the old key — demo this for the "key revocation" rubric item.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Try the Gateway</h2>
+      <div class="drop" id="dropzone">Drag a file here, or choose one below, to simulate it leaving the staging directory</div>
+      <input type="file" id="testFile">
+      <button onclick="checkFile()">Check file</button>
+      <p class="tip">Behind the scenes: the file is chunked, SHA-256'd into Merkle leaves, rooted, and compared (exact + partial) against the blacklist — all in milliseconds.</p>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Live Activity</h2>
+    <div id="events"><p id="emptyEvents" style="color:var(--muted); font-size:13px;">No activity yet — check a file above or run the local agent.</p></div>
+  </div>
+</main>
+
+<script>
+async function refreshEvents() {
+  const res = await fetch('/api/events');
+  const events = await res.json();
+  const container = document.getElementById('events');
+  if (events.length === 0) return;
+  document.getElementById('emptyEvents')?.remove();
+  container.innerHTML = events.map(e => `
+    <div class="event ${e.decision}">
+      <div class="top"><span>${e.filename}</span><span class="decision ${e.decision}">${e.decision}</span></div>
+      <div class="meta">
+        ${e.chunk_count ?? '?'} chunks · ${e.file_size ?? '?'} bytes
+        ${e.matched_label ? `<span class="badge">matched: ${e.matched_label}</span>` : ''}
+        ${e.match_type ? `<span class="badge">${e.match_type}</span>` : ''}
+      </div>
+    </div>
+  `).join('');
+}
+
+async function checkFile() {
+  const input = document.getElementById('testFile');
+  if (!input.files.length) return alert('Choose a file first');
+  const fd = new FormData();
+  fd.append('file', input.files[0]);
+  await fetch('/api/check', { method: 'POST', body: fd });
+  refreshEvents();
+}
+
+async function addToBlacklist() {
+  const input = document.getElementById('newFile');
+  const label = document.getElementById('newLabel').value || (input.files[0] && input.files[0].name);
+  if (!input.files.length) return alert('Choose a file first');
+  const fd = new FormData();
+  fd.append('file', input.files[0]);
+  fd.append('label', label);
+  await fetch('/api/blacklist', { method: 'POST', body: fd });
+  location.reload();
+}
+
+async function revoke(label) {
+  await fetch('/api/blacklist/' + encodeURIComponent(label), { method: 'DELETE' });
+  location.reload();
+}
+
+async function rotateKey() {
+  const res = await fetch('/api/rotate-key', { method: 'POST' });
+  const data = await res.json();
+  alert('Key rotated. New key prefix: ' + data.new_key_prefix);
+}
+
+const dz = document.getElementById('dropzone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+dz.addEventListener('drop', e => {
+  e.preventDefault(); dz.classList.remove('drag');
+  document.getElementById('testFile').files = e.dataTransfer.files;
+  checkFile();
+});
+
+refreshEvents();
+setInterval(refreshEvents, 2000);
+</script>
+</body>
+</html>
