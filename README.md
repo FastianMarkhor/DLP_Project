@@ -1,160 +1,236 @@
 # Hash-Based Data Loss Prevention (DLP)
 
-**Topic:** Merkle Tree file-integrity + block-level fingerprinting (SHA-256)
-**Course:** CS-3002 Information Security — Term Project
+**Topic:** Merkle Tree File Integrity and Block-Level Fingerprinting (SHA-256) **Course:** CS-3002 Information Security – Term Project
 
-A local file-gateway agent watches a staging directory for outbound
-files (the step before a USB copy, upload, or email attachment) and
-blocks anything that matches — exactly OR partially, after light
-editing — a blacklist of protected corporate source code.
+## Project Overview
 
-## Why Merkle trees instead of a plain file hash?
+This project is a simple Data Loss Prevention (DLP) system that helps protect important company source code from being shared or copied without permission.
 
-A single `SHA256(whole_file)` only catches byte-identical copies. One
-inserted comment defeats it completely. We instead split each file
-into content-defined chunks, hash each chunk (a Merkle leaf), and
-build a tree up to one root:
+The system uses a local file monitoring agent that keeps checking a staging folder for outgoing files. Whenever someone places a file in that folder, the system checks whether it contains any content from the protected files stored in the blacklist.
 
-- **Root hash** → fast exact-match lookup (same as before, but now
-  robust to re-running the same check many times).
-- **Leaf hashes** → similarity / partial-match: if a file shares most
-  of its chunks with a blacklisted file, it's flagged even if it's
-  been renamed, reformatted, or lightly edited. This is the actual
-  point of the assigned topic — see `tests/attack_demos.py` for a
-  live, measured before/after of a naive hash vs. this approach.
+It can detect both exact copies and files that have been slightly changed, such as adding comments, removing lines, or making small edits.
 
-## Project layout
+If a file matches the blacklist, it is blocked and moved to the quarantine folder. Otherwise, it is allowed and moved to the outbox folder.
 
-```
+## Why Did We Use Merkle Trees?
+
+A normal SHA-256 hash checks the complete file. Even a small change, like adding one comment, produces a completely different hash. This makes it difficult to detect files that have only been slightly modified.
+
+To solve this problem, we used Merkle Trees with content-defined chunking.
+
+Instead of checking the whole file as one piece, our system divides it into smaller chunks and generates a hash for each chunk. These hashes are then used to build a Merkle Tree.
+
+Our system uses two types of matching:
+
+- **Root Hash:** Used to identify an exact copy of a protected file.
+- **Leaf Hashes:** Used to compare individual chunks and detect files that contain similar content, even if some changes have been made.
+
+This makes it possible to detect files that have been renamed, reformatted, or slightly edited.
+
+You can also check `tests/attack_demos.py` to see how our approach performs compared to a normal file hash.
+
+## Project Structure
+
+```text
 dlp_project/
 ├── core/
-│   ├── merkle.py       # content-defined chunking + Merkle tree + similarity
-│   └── blacklist.py    # HMAC-protected blacklist, key gen/rotate/revoke
+│   ├── merkle.py        # Chunking and Merkle Tree implementation
+│   └── blacklist.py     # Blacklist, HMAC keys and key management
 ├── agent/
-│   └── watcher.py       # the "local file gateway script" from the brief
+│   └── watcher.py       # Monitors the staging folder
 ├── backend/
-│   ├── app.py            # Flask API + dashboard (the trusted server)
-│   └── templates/dashboard.html
+│   ├── app.py           # Flask backend and dashboard
+│   └── templates/
+│       └── dashboard.html
 ├── tests/
-│   └── attack_demos.py  # 5 attacks, each run naive-vs-hardened
-├── staging_dir/          # agent watches this (simulates the employee's folder)
-├── outbox/               # files the agent allowed through land here
-├── quarantine/           # files the agent blocked land here
-├── blacklist_data/       # hmac.key + blacklist.json (generated at runtime)
+│   └── attack_demos.py  # Security testing and attack examples
+├── staging_dir/         # Files waiting to be checked
+├── outbox/              # Files allowed by the system
+├── quarantine/          # Files blocked by the system
+├── blacklist_data/      # Stores the key and blacklist
 └── requirements.txt
 ```
 
-## Quick start (local demo)
+## How to Run the Project
+
+First, install the required libraries:
 
 ```bash
 pip install -r requirements.txt
-
-# Terminal 1: the trusted server + dashboard
-cd backend && python app.py
-# open http://localhost:5000 — it seeds 2 demo "protected" files for you
-
-# Terminal 2: the local gateway agent
-cd agent && python watcher.py
-# drop files into ../staging_dir and watch the terminal + dashboard
 ```
 
-Two ways to demo live in class:
+### Step 1: Start the Backend
 
-1. **Browser-only** — open the dashboard, drag a file onto "Try the
-   Gateway". No local agent needed; good for a projector demo.
-2. **Realistic** — run `watcher.py` and literally drag files into
-   `staging_dir/` from your file manager, so the grader sees the
-   actual "employee moving a file" scenario the brief describes.
-
-## Running the attack/security analysis
+Open the first terminal and run:
 
 ```bash
-cd tests && python attack_demos.py
+cd backend
+python app.py
 ```
 
-Prints 5 side-by-side naive-vs-hardened comparisons:
+After starting the server, open the following address in your browser:
 
-| # | Attack | What it shows |
-|---|---|---|
-| 1 | Append one line | Whole-file hash misses it; chunked Merkle still flags ~60% similarity |
-| 2 | Insert 1 byte at file start | Fixed-size blocks: 0% overlap after shift. Content-defined chunking: ~93% — it re-syncs |
-| 3 | Timing side-channel | Naive `==` vs `hmac.compare_digest` |
-| 4 | Stolen blacklist file | Plain hashes let an attacker self-test files; HMAC tokens don't |
-| 5 | Compromised HMAC key | Key rotation invalidates the old key's tokens immediately |
+```text
+http://localhost:5000
+```
 
-Copy this output straight into your report's "Simulated Attacks &
-Countermeasures" section — it's real measured output, not a mockup.
+The dashboard will open and the system will automatically add two sample protected files to the blacklist.
 
-## Deploying the backend (rubric: "Live Cloud Hosting")
+### Step 2: Start the File Monitoring Agent
 
-The `backend/` folder is a standard Flask app — deploy as-is to
-Render, Railway, or similar:
+Open another terminal and run:
 
-1. Push this repo to GitHub.
-2. On Render/Railway: new web service → point at the repo →
-   build command `pip install -r requirements.txt` → start command
-   `python backend/app.py`.
-3. The platform sets `$PORT`; `app.py` already reads it
-   (`os.environ.get("PORT", 5000)`).
+```bash
+cd agent
+python watcher.py
+```
 
-Note the deployed dashboard runs the **browser-upload demo**
-(`/api/check`) for grading — the `watcher.py` agent is meant to run on
-a local machine (it watches a real folder), so for the live demo in
-class, either run `watcher.py` on your own laptop pointed at your
-deployed server's `--server` URL, or just use the browser demo.
+Now, place any file inside the `staging_dir` folder. The agent will automatically check it and decide whether to allow or block it.
 
-## Key lifecycle (rubric requirement)
+### Two Ways to Test the System
 
-- **Generation**: `blacklist.generate_key()` — `os.urandom(32)`, a
-  fresh 256-bit key per deployment, written once to
-  `blacklist_data/hmac.key`.
-- **Storage**: file on the trusted server only; never shipped to
-  endpoints. In a real deployment this would be an env var or a cloud
-  KMS/secrets manager instead of a plain file — call this out as a
-  known simplification in your report.
-- **Distribution**: only HMAC *tokens* (not the key, not raw hashes)
-  are what an endpoint would ever need to see, since matching happens
-  server-side in this build (`/api/check`) and the local-agent variant
-  stores a *copy* of the key for offline checking — explicitly a
-  weaker mode, discussed in the report as a trade-off between offline
-  capability and key exposure.
-- **Rotation**: `/api/rotate-key` (or `Blacklist.rotate_key()`) —
-  re-derives every token under a fresh key from the server's retained
-  plaintext fingerprints. Demonstrated in `attack_demos.py` attack 5.
-- **Revocation**: `DELETE /api/blacklist/<label>` removes one file's
-  entries without touching the rest.
+**1. Using the Dashboard**
 
-## Threat model (put this in your report, expand on it)
+Open the dashboard and upload a file using the "Try the Gateway" option. The backend will check the file and display the result.
 
-**In scope / defended against:**
-- An insider with legitimate access to the staging directory trying to
-  exfiltrate a tracked source file, verbatim or lightly modified
-  (renamed, reformatted, comments added/removed, small edits).
-- An attacker who obtains a copy of the endpoint's blacklist file and
-  tries to use it to fingerprint-check files offline (defeated by HMAC).
-- An attacker who compromises an old HMAC key (defeated by rotation,
-  assuming rotation happens promptly after discovery).
+**2. Using the Local Agent**
 
-**Explicitly out of scope** (say this plainly in your report — graders
-like a precise threat model more than a vague "we stop everything"):
-- Encrypted archives, steganography, or re-typing code by hand.
-- Screenshots / photos of code, OCR'd and retyped elsewhere.
-- A malicious insider with the HMAC key itself (key exfiltration is a
-  separate problem from file exfiltration).
-- Network-level exfiltration channels that never touch the staging
-  directory (e.g. clipboard, screen share) — this is a *file gateway*,
-  not a full DLP suite.
+Run `watcher.py` and place files directly inside the `staging_dir` folder. You can see the results in the terminal and on the dashboard.
 
-## Known simplifications (be upfront about these in your report)
+This second method shows how the system would work when an employee tries to move a file out of the system.
 
-- `watcher.py` polls the directory instead of using OS filesystem
-  events (`watchdog`/inotify) — simpler to run anywhere for a demo,
-  but a real deployment should use real file-system events for lower
-  latency and lower CPU use.
-- The in-memory event log in `backend/app.py` resets on server
-  restart — fine for a class demo, call out that production would use
-  a real database.
-- Content-defined chunking here is a teaching-clarity implementation
-  of the FastCDC idea (fixed-window Rabin-Karp rolling hash +
-  min/max chunk bounds), not the exact algorithm from the FastCDC
-  paper — mention this is a deliberate simplification if asked.
+## Security Testing
+
+We have also included a separate testing file:
+
+```bash
+cd tests
+python attack_demos.py
+```
+
+This file contains five different tests. Each test compares a normal hashing approach with our improved approach.
+
+| # | Test | Purpose |
+| --- | --- | --- |
+| 1 | Append One Line | Checks whether the system detects a file after adding a new line. |
+| 2 | Insert One Byte | Compares fixed-size chunking with content-defined chunking. |
+| 3 | Timing Attack | Shows the difference between normal comparison and secure HMAC comparison. |
+| 4 | Stolen Blacklist | Demonstrates why HMAC protection is useful if someone gets a copy of the blacklist. |
+| 5 | Key Compromise | Shows how changing the HMAC key helps protect the system after a key compromise. |
+
+The program displays the results of all five tests. These results can be used in the security analysis section of our project report.
+
+## Deploying the Backend
+
+Our project uses Flask for the backend and dashboard. It can be deployed on platforms such as Render, Railway, or Vercel.
+
+Basic deployment steps:
+
+1. Push the project to GitHub.
+2. Create a new web service on the hosting platform.
+3. Connect the GitHub repository.
+4. Set the build command:
+
+```bash
+pip install -r requirements.txt
+```
+
+5. Set the start command:
+
+```bash
+python backend/app.py
+```
+
+The application already reads the port from the environment using:
+
+```python
+os.environ.get("PORT", 5000)
+```
+
+After deployment, the dashboard can be accessed through the provided hosting URL.
+
+The deployed version mainly uses the browser upload feature (`/api/check`) for testing. The local agent is designed to monitor folders on a user's own computer, so it needs to run locally.
+
+## HMAC Key Management
+
+HMAC is used to protect the hashes stored in our blacklist. It helps prevent someone from using a stolen blacklist file to check protected files without knowing the secret key.
+
+Our project handles the key in the following ways:
+
+**1. Key Generation**
+
+A new 256-bit key is generated using:
+
+```python
+blacklist.generate_key()
+```
+
+It uses `os.urandom(32)` to generate a random key.
+
+**2. Key Storage**
+
+The key is saved in:
+
+```text
+blacklist_data/hmac.key
+```
+
+It is stored on the trusted server and is not meant to be shared with other users.
+
+For a real system, we would use environment variables or a cloud key management service instead of storing the key in a normal file.
+
+**3. Key Usage**
+
+The system uses HMAC tokens for blacklist matching. In the server-based version, matching is performed by the backend.
+
+The local agent version also uses a copy of the key for offline checking. This is less secure because the key is available on the local machine.
+
+**4. Key Rotation**
+
+If the key is compromised, a new key can be generated using the `/api/rotate-key` endpoint.
+
+The blacklist tokens are then generated again using the new key.
+
+**5. Revocation**
+
+A protected file can be removed from the blacklist using the DELETE endpoint:
+
+```text
+/api/blacklist/<label>
+```
+
+This removes the selected file's entries without affecting the other protected files.
+
+## Threat Model
+
+Our project is designed to detect and prevent unauthorized sharing of protected source code through the monitored staging folder.
+
+### Threats We Considered
+
+- An employee trying to copy protected source code into another location.
+- Someone trying to bypass detection by renaming or slightly editing a protected file.
+- An attacker getting a copy of the blacklist and trying to check files using it.
+- An attacker getting access to an old HMAC key. Key rotation helps reduce this risk.
+
+### Limitations of Our System
+
+Our system does not protect against every possible way of stealing information. Some situations are outside the scope of this project:
+
+- Encrypted files or archives containing protected source code.
+- Hiding code inside images or other files using steganography.
+- Taking screenshots or photos of protected code.
+- Manually typing the source code somewhere else.
+- An attacker who already has access to the actual HMAC key.
+- Sharing files through channels that do not use the staging folder, such as clipboard or screen sharing.
+
+Our project mainly focuses on file-based data protection rather than providing complete protection against every type of data leakage.
+
+## Known Limitations
+
+There are a few areas where our project can be improved in the future:
+
+- **Folder Monitoring:** Our agent uses polling to check the staging folder. A library such as Watchdog could be used to detect file changes more efficiently.
+- **Event Storage:** The backend currently stores dashboard events in memory. These events are lost when the server restarts. A database could be added to store them permanently.
+- **Chunking Algorithm:** Our content-defined chunking is based on the FastCDC concept, using a rolling hash with minimum and maximum chunk sizes. It is a simplified implementation for learning purposes and is not an exact implementation of the original FastCDC algorithm.
+
+These improvements could make the system more suitable for real-world use.
