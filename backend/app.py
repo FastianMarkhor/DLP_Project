@@ -27,10 +27,11 @@ import sys
 import time
 import uuid
 
+import json
 from flask import Flask, request, jsonify, render_template
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "core"))
-from merkle import fingerprint_bytes  # type: ignore
+from merkle import fingerprint_bytes, MerkleFingerprint  # type: ignore
 from blacklist import Blacklist, generate_key  # type: ignore
 
 APP_DIR = os.path.dirname(__file__)
@@ -38,6 +39,11 @@ DATA_DIR = os.path.join(APP_DIR, "..", "blacklist_data")
 os.makedirs(DATA_DIR, exist_ok=True)
 KEY_PATH = os.path.join(DATA_DIR, "hmac.key")
 BLACKLIST_PATH = os.path.join(DATA_DIR, "blacklist.json")
+# The server also needs the ORIGINAL plaintext fingerprints (not just the
+# HMAC tokens) so it can re-derive the blacklist under a new key during
+# rotation. This file lives ONLY on the trusted server, never on an
+# endpoint -- an endpoint only ever needs blacklist.json + its own key.
+FINGERPRINTS_PATH = os.path.join(DATA_DIR, "original_fingerprints.json")
 
 app = Flask(__name__)
 
@@ -52,9 +58,30 @@ else:
 
 blacklist = Blacklist.load(BLACKLIST_PATH, _key)
 
-# Server also keeps the ORIGINAL plaintext fingerprints in memory so it
-# can re-HMAC them on key rotation (endpoints never see this dict).
-_original_fingerprints = {}
+
+def _save_original_fingerprints():
+    payload = {
+        label: {"root": fp.root, "leaves": fp.leaves, "chunk_count": fp.chunk_count, "file_size": fp.file_size}
+        for label, fp in _original_fingerprints.items()
+    }
+    with open(FINGERPRINTS_PATH, "w") as f:
+        json.dump(payload, f)
+
+
+def _load_original_fingerprints():
+    if not os.path.exists(FINGERPRINTS_PATH):
+        return {}
+    with open(FINGERPRINTS_PATH) as f:
+        payload = json.load(f)
+    return {label: MerkleFingerprint(**data) for label, data in payload.items()}
+
+
+# Server keeps the ORIGINAL plaintext fingerprints (not just HMAC tokens)
+# so it can re-HMAC them under a new key during rotation. This MUST be
+# persisted across restarts -- if it were only kept in memory, any
+# restart of this process would silently empty it, and the next key
+# rotation would wipe the entire blacklist instead of re-deriving it.
+_original_fingerprints = _load_original_fingerprints()
 
 EVENTS = []  # in-memory event log for the live dashboard, newest first
 
@@ -82,6 +109,7 @@ def _seed_demo_blacklist():
         _original_fingerprints[label] = fp
         blacklist.add_fingerprint(label, fp)
     blacklist.save(BLACKLIST_PATH)
+    _save_original_fingerprints()
 
 
 _seed_demo_blacklist()
@@ -165,6 +193,7 @@ def add_to_blacklist():
     _original_fingerprints[label] = fp
     blacklist.add_fingerprint(label, fp)
     blacklist.save(BLACKLIST_PATH)
+    _save_original_fingerprints()
     return jsonify({"ok": True, "label": label, "root": fp.root})
 
 
@@ -173,6 +202,7 @@ def revoke(label):
     ok = blacklist.revoke(label)
     _original_fingerprints.pop(label, None)
     blacklist.save(BLACKLIST_PATH)
+    _save_original_fingerprints()
     return jsonify({"ok": ok})
 
 
@@ -193,4 +223,10 @@ def rotate_key():
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
+    # debug=False: debug mode's reloader can import this module TWICE on
+    # startup, which can generate the HMAC key and seed the blacklist
+    # twice under two different keys -- the blacklist file and the key
+    # file end up out of sync, and EXACT matches silently stop working
+    # even when the file content is identical. Keep this False unless
+    # you're actively editing app.py and want auto-reload.
     app.run(host="0.0.0.0", port=port, debug=False)
