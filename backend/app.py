@@ -64,9 +64,18 @@ def _seed_demo_blacklist():
     to trigger against out of the box."""
     if blacklist.entries:
         return
+    # NOTE: content is deliberately VARIED (not one line repeated thousands
+    # of times). Perfectly periodic content is an edge case that starves
+    # the rolling-hash chunker of entropy -- it then falls back on the
+    # max-chunk-size cap almost every time, producing very few, very large
+    # chunks, which hurts partial-match resolution on small edits. Real
+    # source code is naturally varied like this, so this is also simply
+    # more realistic demo data.
+    pricing_lines = [f"const px_{i} = base_{i} * risk_{i} + margin_{i};\n".encode() for i in range(2500)]
+    token_lines = [f"def issue_token_{i}(user): return sign(user, scope_{i})\n".encode() for i in range(2500)]
     samples = {
-        "payments/pricing_engine.js": b"// Acme Corp proprietary pricing engine\n" + b"const px = base * risk + margin;\n" * 2500,
-        "auth/token_service.py": b"# Acme Corp internal auth token service\n" + b"def issue_token(user): return sign(user)\n" * 2500,
+        "payments/pricing_engine.js": b"// Acme Corp proprietary pricing engine\n" + b"".join(pricing_lines),
+        "auth/token_service.py": b"# Acme Corp internal auth token service\n" + b"".join(token_lines),
     }
     for label, content in samples.items():
         fp = fingerprint_bytes(content)
