@@ -1,2 +1,10 @@
+[project]
+name = "dlp-project"
+version = "1.0.0"
+dependencies = [
+    "Flask==3.0.3",
+    "requests==2.32.3"
+]
+
 [tool.vercel]
 entrypoint = "backend.app:app"
